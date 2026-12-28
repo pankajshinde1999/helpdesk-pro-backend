@@ -1,0 +1,17 @@
+# docker-compose.db.yml
+services:
+  mongo:
+    image: mongo:7
+    container_name: helpdesk-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: RootPass_123
+    entrypoint: >
+      bash -c "head -c 756 /dev/urandom | base64 > /data/keyfile &&
+               chmod 400 /data/keyfile && chown 999:999 /data/keyfile &&
+               exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /data/keyfile"
+    ports: ["27019:27017"]
+    volumes: [helpdesk_mongo:/data/db]
+volumes:
+  helpdesk_mongo:

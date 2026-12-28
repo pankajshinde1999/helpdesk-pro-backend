@@ -1,0 +1,855 @@
+openapi: 3.1.0
+info:
+  title: HelpDesk Pro API
+  version: 0.1.0
+  description: |
+    Real-time support ticketing with SLA. **Phase 1** surface: auth, current user,
+    admin management of teams, agents and SLA policies.
+    All responses use the envelope `{ success, data, meta? }` or `{ success: false, error }`.
+servers:
+  - url: http://localhost:3000/api/v1
+tags:
+  - name: Health
+  - name: Auth
+  - name: Me
+  - name: Admin · Teams
+  - name: Admin · Agents
+  - name: Admin · SLA
+  - name: Tickets
+  - name: Messages
+  - name: Directory
+  - name: Notifications
+  - name: Canned responses
+  - name: Knowledge base
+  - name: Reports
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    TicketNo:
+      name: ticketNo
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/TicketNo' }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-f0-9]{24}$' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details:
+              type: array
+              items: { type: object, properties: { field: { type: string }, message: { type: string } } }
+            traceId: { type: string }
+    PageMeta:
+      type: object
+      properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer }, totalPages: { type: integer } }
+    Role: { type: string, enum: [ADMIN, AGENT, CUSTOMER] }
+    Availability: { type: string, enum: [ONLINE, AWAY, OFFLINE] }
+    Category: { type: string, enum: [BILLING, TECHNICAL, ACCOUNT, FEATURE_REQUEST, OTHER] }
+    Priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+    UserProfile:
+      type: object
+      properties:
+        id: { type: string }
+        fullName: { type: string }
+        email: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        permissions: { type: array, items: { type: string } }
+        teamIds: { type: array, items: { type: string } }
+        leadOfTeamIds: { type: array, items: { type: string } }
+        teams: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string } } } }
+        availability: { $ref: '#/components/schemas/Availability' }
+        organization: { type: string }
+    AuthResponse:
+      type: object
+      properties:
+        accessToken: { type: string }
+        user: { $ref: '#/components/schemas/UserProfile' }
+    Agent:
+      type: object
+      properties:
+        id: { type: string }
+        fullName: { type: string }
+        email: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        teamIds: { type: array, items: { type: string } }
+        teams: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string } } } }
+        availability: { $ref: '#/components/schemas/Availability' }
+        maxOpenTickets: { type: integer }
+        isActive: { type: boolean }
+        lastLoginAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    AgentWithTempPassword:
+      type: object
+      properties:
+        agent: { $ref: '#/components/schemas/Agent' }
+        temporaryPassword: { type: string, description: Shown once; never stored in plain text }
+    Team:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        description: { type: [string, 'null'] }
+        categories: { type: array, items: { $ref: '#/components/schemas/Category' } }
+        assignmentStrategy: { type: string, enum: [ROUND_ROBIN, LEAST_LOADED, MANUAL] }
+        lead: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: string } } }
+        memberCount: { type: integer }
+        isActive: { type: boolean }
+    TeamDetail:
+      allOf:
+        - $ref: '#/components/schemas/Team'
+        - type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  fullName: { type: string }
+                  email: { type: string }
+                  availability: { $ref: '#/components/schemas/Availability' }
+                  maxOpenTickets: { type: integer }
+                  isActive: { type: boolean }
+    TeamInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        slug: { type: string, description: Generated from name when omitted }
+        description: { type: string }
+        categories: { type: array, items: { $ref: '#/components/schemas/Category' } }
+        assignmentStrategy: { type: string, enum: [ROUND_ROBIN, LEAST_LOADED, MANUAL] }
+        leadId: { type: [string, 'null'], description: Must be one of memberIds }
+        memberIds: { type: array, items: { type: string } }
+        isActive: { type: boolean, description: PATCH only }
+    SlaPolicy:
+      type: object
+      properties:
+        id: { type: string }
+        priority: { $ref: '#/components/schemas/Priority' }
+        firstResponseMinutes: { type: integer, minimum: 5 }
+        resolutionMinutes: { type: integer, minimum: 15 }
+        businessHoursOnly: { type: boolean }
+        isActive: { type: boolean }
+        updatedAt: { type: [string, 'null'], format: date-time }
+    TicketNo: { type: string, pattern: '^HD-\\d{6}$' }
+    TicketStatus: { type: string, enum: [NEW, OPEN, PENDING, ON_HOLD, RESOLVED, CLOSED] }
+    SlaInfo:
+      type: object
+      properties:
+        firstResponseDueAt: { type: string, format: date-time }
+        resolutionDueAt: { type: string, format: date-time }
+        firstRespondedAt: { type: [string, 'null'], format: date-time }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        firstResponseBreached: { type: boolean }
+        resolutionBreached: { type: boolean }
+        pausedAt: { type: [string, 'null'], format: date-time }
+    PersonRef: { type: object, properties: { id: { type: string }, fullName: { type: string } } }
+    TicketSummary:
+      type: object
+      properties:
+        id: { type: string }
+        ticketNo: { $ref: '#/components/schemas/TicketNo' }
+        subject: { type: string }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        category: { $ref: '#/components/schemas/Category' }
+        customer: { $ref: '#/components/schemas/PersonRef' }
+        assignee: { oneOf: [{ $ref: '#/components/schemas/PersonRef' }, { type: 'null' }] }
+        teamId: { type: [string, 'null'] }
+        team: { type: [object, 'null'], properties: { id: { type: string }, name: { type: string } } }
+        tags: { type: array, items: { type: string } }
+        sla: { $ref: '#/components/schemas/SlaInfo' }
+        lastMessageAt: { type: string, format: date-time }
+        lastMessagePreview: { type: string }
+        messageCount: { type: integer }
+        unread: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    TicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/TicketSummary'
+        - type: object
+          properties:
+            description: { type: string }
+            channel: { type: string }
+            slaStatus:
+              type: object
+              properties:
+                target: { type: [string, 'null'], enum: [FIRST_RESPONSE, RESOLUTION, null] }
+                dueAt: { type: [string, 'null'], format: date-time }
+                elapsedPct: { type: integer }
+                remainingMinutes: { type: [integer, 'null'] }
+                paused: { type: boolean }
+                breached: { type: boolean }
+            permissions:
+              type: object
+              description: What the caller may do (UI hints; the API enforces the same rules)
+              additionalProperties: { type: boolean }
+    Message:
+      type: object
+      properties:
+        id: { type: string }
+        ticketId: { type: string }
+        ticketNo: { type: string }
+        type: { type: string, enum: [PUBLIC_REPLY, INTERNAL_NOTE, SYSTEM] }
+        body: { type: string }
+        author: { type: [object, 'null'], properties: { id: { type: string }, fullName: { type: string }, role: { $ref: '#/components/schemas/Role' } } }
+        attachments:
+          type: array
+          items: { type: object, properties: { name: { type: string }, url: { type: string }, mimeType: { type: string }, sizeBytes: { type: integer } } }
+        createdAt: { type: string, format: date-time }
+        readBy: { type: array, description: Staff only, items: { type: object, properties: { userId: { type: string }, at: { type: string } } } }
+  responses:
+    Unauthorized: { description: Missing or invalid token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Role not allowed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Invalid: { description: Validation or business rule failed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Conflict: { description: Duplicate, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness + DB check
+      responses: { '200': { description: OK }, '503': { description: Database unavailable } }
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Customer self-registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, email, password]
+              properties:
+                fullName: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                organization: { type: string }
+                password: { type: string, description: '8–64 chars, upper, lower, digit, special' }
+      responses:
+        '201': { description: Created }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login — returns access token and sets the httpOnly refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties: { email: { type: string, example: you@example.com }, password: { type: string, example: YourPassword } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh cookie and get a new access token
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the refresh token and clear the cookie
+      responses: { '204': { description: Logged out } }
+  /auth/me:
+    get:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Current user profile
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/UserProfile' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/change-password:
+    post:
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      summary: Change own password; revokes all other sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties: { currentPassword: { type: string }, newPassword: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /me/availability:
+    patch:
+      tags: [Me]
+      security: [{ bearerAuth: [] }]
+      summary: Set own availability (AGENT/ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [availability], properties: { availability: { type: string, enum: [ONLINE, AWAY] } } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/teams:
+    get:
+      tags: [Admin · Teams]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: includeInactive, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Team' } } } } }
+    post:
+      tags: [Admin · Teams]
+      security: [{ bearerAuth: [] }]
+      summary: Create a team (a category may be routed to only one active team)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TeamInput' } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/TeamDetail' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /admin/teams/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Admin · Teams]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TeamDetail' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Admin · Teams]
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/TeamInput' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TeamDetail' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Admin · Teams]
+      security: [{ bearerAuth: [] }]
+      summary: Deactivate (teams are never hard-deleted)
+      responses: { '204': { description: Deactivated }, '404': { $ref: '#/components/responses/NotFound' } }
+
+  /admin/agents:
+    get:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: availability, in: query, schema: { $ref: '#/components/schemas/Availability' } }
+        - { name: isActive, in: query, schema: { type: boolean } }
+        - { name: sort, in: query, schema: { type: string, example: '-createdAt' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Agent' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      summary: Create an agent — the temporary password is returned once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, email]
+              properties:
+                fullName: { type: string }
+                email: { type: string, format: email }
+                roles: { type: array, items: { type: string, enum: [ADMIN, AGENT] }, default: [AGENT] }
+                teamIds: { type: array, items: { type: string } }
+                maxOpenTickets: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/AgentWithTempPassword' } } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/agents/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } } }
+    patch:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fullName: { type: string }
+                roles: { type: array, items: { type: string, enum: [ADMIN, AGENT] } }
+                teamIds: { type: array, items: { type: string } }
+                maxOpenTickets: { type: integer }
+                isActive: { type: boolean }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      summary: Deactivate the agent and revoke their sessions
+      responses: { '204': { description: Deactivated } }
+  /admin/agents/{id}/reset-password:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Admin · Agents]
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AgentWithTempPassword' } } } } }
+
+  /admin/sla-policies:
+    get:
+      tags: [Admin · SLA]
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SlaPolicy' } } } } } }
+    put:
+      tags: [Admin · SLA]
+      security: [{ bearerAuth: [] }]
+      summary: Upsert one or more policies (one per priority)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [policies]
+              properties:
+                policies:
+                  type: array
+                  items:
+                    type: object
+                    required: [priority, firstResponseMinutes, resolutionMinutes, businessHoursOnly]
+                    properties:
+                      priority: { $ref: '#/components/schemas/Priority' }
+                      firstResponseMinutes: { type: integer, minimum: 5 }
+                      resolutionMinutes: { type: integer, minimum: 15 }
+                      businessHoursOnly: { type: boolean }
+                      isActive: { type: boolean, default: true }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/SlaPolicy' } } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /tickets:
+    get:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: List tickets visible to the caller (customers own, agents their teams, admins all)
+      parameters:
+        - { name: view, in: query, schema: { type: string, enum: [mine, unassigned, team, breached, pending, all] }, description: Staff inbox view }
+        - { name: status, in: query, schema: { type: string }, description: Comma-separated statuses }
+        - { name: priority, in: query, schema: { type: string }, description: Comma-separated priorities }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/Category' } }
+        - { name: teamId, in: query, schema: { type: string } }
+        - { name: assignee, in: query, schema: { type: string }, description: "me | unassigned | <userId>" }
+        - { name: tag, in: query, schema: { type: string } }
+        - { name: breached, in: query, schema: { type: boolean } }
+        - { name: q, in: query, schema: { type: string }, description: Full-text search or a ticket number prefix }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: sort, in: query, schema: { type: string, default: '-lastMessageAt', enum: ['-lastMessageAt', lastMessageAt, '-createdAt', createdAt, sla.resolutionDueAt, '-sla.resolutionDueAt', '-updatedAt'] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/TicketSummary' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+    post:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Create a ticket — SLA deadlines, routing by category and auto-assignment are applied
+      description: Customers create their own (URGENT is downgraded to HIGH). Staff must pass customerId. JSON or multipart (field "files", ≤ 5 × 5 MB; PNG, JPG, PDF, TXT, LOG, ZIP).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, description, category]
+              properties:
+                subject: { type: string, minLength: 5, maxLength: 200 }
+                description: { type: string, minLength: 10, maxLength: 10000 }
+                category: { $ref: '#/components/schemas/Category' }
+                priority: { $ref: '#/components/schemas/Priority' }
+                customerId: { type: string, description: Staff only }
+                tags: { type: array, items: { type: string } }
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                subject: { type: string }
+                description: { type: string }
+                category: { type: string }
+                priority: { type: string }
+                customerId: { type: string }
+                tags: { type: string, description: Comma-separated }
+                files: { type: array, items: { type: string, format: binary } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }
+        '413': { description: File too large }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /tickets/counts:
+    get:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Inbox badge counts (staff)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { mine: { type: integer }, unassigned: { type: integer }, team: { type: integer }, breached: { type: integer }, pending: { type: integer }, all: { type: integer } } } } } }
+  /tickets/{ticketNo}:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    get:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Ticket detail with SLA progress and caller permissions (404 when not visible)
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/status:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    patch:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Change status (staff). PENDING pauses the resolution clock; RESOLVED stamps resolvedAt. Optional note becomes an internal note.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [OPEN, PENDING, ON_HOLD, RESOLVED] }, note: { type: string } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/priority:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    patch:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Change priority (staff) — SLA deadlines are recomputed
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [priority], properties: { priority: { $ref: '#/components/schemas/Priority' } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/assign:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    patch:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Assign / reassign. Agents may self-assign unassigned team tickets; leads any team agent; admins anyone and may change team.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [assigneeId], properties: { assigneeId: { type: [string, 'null'] }, teamId: { type: string } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/tags:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    patch:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [tags], properties: { tags: { type: array, maxItems: 10, items: { type: string } } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/reopen:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    post:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Customer reopens a RESOLVED ticket
+      responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TicketDetail' } } } }, '403': { $ref: '#/components/responses/Forbidden' }, '404': { $ref: '#/components/responses/NotFound' }, '422': { $ref: '#/components/responses/Invalid' } }
+  /tickets/{ticketNo}/messages:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    get:
+      tags: [Messages]
+      security: [{ bearerAuth: [] }]
+      summary: Conversation, cursor-paginated (customers never receive internal notes)
+      parameters:
+        - { name: before, in: query, schema: { type: string, format: date-time }, description: createdAt of the oldest loaded message }
+        - { name: limit, in: query, schema: { type: integer, default: 30, maximum: 100 } }
+      responses:
+        '200': { description: Oldest → newest, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Message' } } } } }
+    post:
+      tags: [Messages]
+      security: [{ bearerAuth: [] }]
+      summary: Reply or internal note. First public agent reply sets firstRespondedAt; a customer reply reopens PENDING/RESOLVED tickets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                type: { type: string, enum: [PUBLIC_REPLY, INTERNAL_NOTE], default: PUBLIC_REPLY }
+                body: { type: string, maxLength: 20000 }
+                setStatus: { type: string, enum: [OPEN, PENDING, ON_HOLD, RESOLVED], description: 'Staff: "Send & Pending" / "Send & Resolve"' }
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                type: { type: string }
+                body: { type: string }
+                setStatus: { type: string }
+                files: { type: array, items: { type: string, format: binary } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /tickets/{ticketNo}/messages/read:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    post:
+      tags: [Messages]
+      security: [{ bearerAuth: [] }]
+      summary: Read receipts up to a message
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [upToMessageId], properties: { upToMessageId: { type: string } } } } } }
+      responses: { '200': { description: OK } }
+  /attachments/{storedName}:
+    get:
+      tags: [Messages]
+      security: [{ bearerAuth: [] }]
+      summary: Download an attachment (ticket participants only; served as attachment)
+      parameters: [{ name: storedName, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: File }, '404': { $ref: '#/components/responses/NotFound' } }
+
+  /directory/teams:
+    get:
+      tags: [Directory]
+      security: [{ bearerAuth: [] }]
+      summary: Active teams (staff)
+      responses: { '200': { description: OK } }
+  /directory/teams/{id}/agents:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Directory]
+      security: [{ bearerAuth: [] }]
+      summary: Active agents of a team (assignee picker)
+      responses: { '200': { description: OK } }
+  /directory/customers:
+    get:
+      tags: [Directory]
+      security: [{ bearerAuth: [] }]
+      summary: Search customers (create ticket on behalf)
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 50 } }
+      responses: { '200': { description: OK } }
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      summary: The caller's in-app notifications (newest first; kept 30 days). meta.unread = unread count.
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean, default: false } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        type: { type: string, enum: [TICKET_ASSIGNED, CUSTOMER_REPLY, AGENT_REPLY, SLA_WARNING, SLA_BREACHED, URGENT_ESCALATION, TICKET_CLOSED] }
+                        title: { type: string }
+                        body: { type: string }
+                        ticketNo: { type: [string, 'null'] }
+                        isRead: { type: boolean }
+                        createdAt: { type: string, format: date-time }
+  /notifications/read-all:
+    post:
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      summary: Mark all as read
+      responses: { '200': { description: OK } }
+  /notifications/{id}/read:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      summary: Mark one as read
+      responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/NotFound' } }
+
+  /tickets/{ticketNo}/csat:
+    parameters: [{ $ref: '#/components/parameters/TicketNo' }]
+    post:
+      tags: [Tickets]
+      security: [{ bearerAuth: [] }]
+      summary: Customer rates the support once, when RESOLVED or CLOSED (BR-10). 409 if already rated.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [rating], properties: { rating: { type: integer, minimum: 1, maximum: 5 }, comment: { type: string, maxLength: 1000 } } } } } }
+      responses: { '200': { description: OK }, '409': { description: Already rated }, '422': { $ref: '#/components/responses/Invalid' } }
+
+  /canned:
+    get:
+      tags: [Canned responses]
+      security: [{ bearerAuth: [] }]
+      summary: Global + own-team responses (admins see all). Ordered by usage.
+      parameters: [{ name: teamId, in: query, schema: { type: string } }, { name: q, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Canned responses]
+      security: [{ bearerAuth: [] }]
+      summary: Create. teamId null = global (admins only). Placeholders {{customerName}} {{ticketNo}} {{agentName}} {{ticketSubject}}
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [title, body], properties: { title: { type: string }, body: { type: string }, teamId: { type: [string, 'null'] } } } } } }
+      responses: { '201': { description: Created }, '403': { $ref: '#/components/responses/Forbidden' } }
+  /canned/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch:
+      tags: [Canned responses]
+      security: [{ bearerAuth: [] }]
+      summary: Update (author, team lead or admin)
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Canned responses]
+      security: [{ bearerAuth: [] }]
+      responses: { '204': { description: Deleted } }
+  /canned/{id}/render:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [Canned responses]
+      security: [{ bearerAuth: [] }]
+      summary: Body with placeholders filled for a ticket; increments usage count
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [ticketNo], properties: { ticketNo: { type: string } } } } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { id: { type: string }, body: { type: string } } } } } } }
+
+  /kb:
+    get:
+      tags: [Knowledge base]
+      summary: Public - published articles (text search, category, paging)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/Category' } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 50 } }
+      responses: { '200': { description: OK } }
+  /kb/suggest:
+    get:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      summary: Top 3 published articles for a ticket subject
+      parameters: [{ name: subject, in: query, required: true, schema: { type: string, minLength: 3 } }]
+      responses: { '200': { description: OK } }
+  /kb/{slug}:
+    get:
+      tags: [Knowledge base]
+      summary: Public - one published article (counts a view)
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/NotFound' } }
+  /kb/{slug}/feedback:
+    post:
+      tags: [Knowledge base]
+      summary: Public, rate-limited - "Was this helpful?"
+      parameters: [{ name: slug, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [helpful], properties: { helpful: { type: boolean } } } } } }
+      responses: { '200': { description: OK }, '429': { description: Too many votes } }
+  /admin/kb:
+    get:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      summary: Staff - all articles (status filter)
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [DRAFT, PUBLISHED, ARCHIVED] } }, { name: q, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      summary: Create (agents - drafts only; admins may publish)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [title, category, body], properties: { title: { type: string }, slug: { type: string }, category: { $ref: '#/components/schemas/Category' }, tags: { type: array, items: { type: string } }, body: { type: string }, status: { type: string, enum: [DRAFT, PUBLISHED, ARCHIVED] } } } } } }
+      responses: { '201': { description: Created }, '409': { description: Slug taken } }
+  /admin/kb/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { description: OK } }
+    patch:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      summary: Update (agents - drafts only; admins - anything incl. publish/archive)
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Knowledge base]
+      security: [{ bearerAuth: [] }]
+      summary: Delete (admins)
+      responses: { '204': { description: Deleted } }
+
+  /activity:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Latest activity (admins - all; team leads - their teams). Live updates via socket activity:new.
+      parameters: [{ name: limit, in: query, schema: { type: integer, default: 50, maximum: 100 } }]
+      responses: { '200': { description: OK } }
+  /reports/overview:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Open / unassigned / breached counts, by status & priority, avg first response today, CSAT 30 days, backlog age
+      parameters: [{ name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /reports/sla:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: SLA compliance % for tickets created in the range (default last 30 days)
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }, { name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /reports/agents:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Leaderboard - resolved, avg first response, CSAT
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }, { name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /reports/heatmap:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Tickets created per weekday x hour (business time zone)
+      parameters: [{ name: weeks, in: query, schema: { type: integer, default: 4, maximum: 26 } }, { name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /reports/csat:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Monthly CSAT average
+      parameters: [{ name: months, in: query, schema: { type: integer, default: 6, maximum: 24 } }, { name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: OK } }
+  /reports/me:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: The calling agent's own stats (last 30 days)
+      responses: { '200': { description: OK } }
+  /reports/export.csv:
+    get:
+      tags: [Reports]
+      security: [{ bearerAuth: [] }]
+      summary: Tickets CSV (formula-injection safe, UTF-8 BOM)
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }, { name: teamId, in: query, schema: { type: string } }]
+      responses: { '200': { description: CSV, content: { text/csv: {} } } }
